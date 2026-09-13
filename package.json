@@ -1,0 +1,13 @@
+{
+  "name": "farm-inventory-backend",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Firebase/Firestore backend for the farm inventory app",
+  "scripts": {
+    "test:connection": "node test-connection.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "firebase": "^11.10.0"
+  }
+}
