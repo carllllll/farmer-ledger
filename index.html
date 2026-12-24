@@ -70,6 +70,7 @@ button:disabled{opacity:.7;cursor:progress}
 .head>b{font-size:1.05rem;white-space:nowrap}
 #sellName,#editWhere{margin:0 0 1rem;color:#4a5868}
 .hint{margin:0 0 .6rem;font-size:.85rem;color:#4a5868}
+.ranges{display:flex;flex-wrap:wrap;gap:.4rem;margin:0 0 .8rem}
 #sellTotal{font-weight:600;margin:0 0 .6rem}
 @media(max-width:560px){.figs b{font-size:1.15rem}.acts{flex-direction:column;gap:0;align-items:flex-end}}
 #summary{margin:.4rem 0 0;color:#4a5868;font-size:.95rem}
@@ -147,7 +148,14 @@ fieldset{border:1px dashed var(--ink);border-radius:8px;margin:0 0 1rem}
     <p id="summary"></p>
     <details id="totals"><summary>Stock totals by group</summary><div id="totalsBody"></div></details>
     <main id="list"></main>
-    <section id="sales"></section>
+    <section id="sales">
+      <div class="ranges" id="ranges"></div>
+      <div class="two" id="customRange" hidden>
+        <label>From<input type="date" id="fromDate"></label>
+        <label>To<input type="date" id="toDate"></label>
+      </div>
+      <div id="salesBody"></div>
+    </section>
   </div>
   <button id="addBtn">Add item</button>
 </div>

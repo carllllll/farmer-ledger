@@ -4,7 +4,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   collection, addDoc, deleteDoc, doc, updateDoc, onSnapshot, increment,
-  serverTimestamp, FieldPath, query, orderBy, where, runTransaction, Timestamp, deleteField
+  serverTimestamp, FieldPath, query, orderBy, where, runTransaction, Timestamp, deleteField, limit
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 /* ---------- Catalog: edit sections, categories and sizes here ---------- */
@@ -31,7 +31,7 @@ const $ = s => document.querySelector(s);
 const esc = t => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const ksh = n => "KSh " + Number(n).toLocaleString("en-KE");
 const total = i => Object.values(i.stock || {}).reduce((a, b) => a + b, 0);
-const st = { section: "men", kind: "clothes", cat: null, q: "", items: [], loading: true, sales: null, view: "stock" };
+const st = { section: "men", kind: "clothes", cat: null, q: "", items: [], loading: true, sales: null, view: "stock", range: "7d", from: "", to: "" };
 
 let toastTimer;
 const toast = (m, ms = 4000) => {
@@ -79,25 +79,18 @@ onAuthStateChanged(auth, user => {
   $("#auth").hidden = !!user;
   $("#app").hidden = !user;
   unsubs.forEach(u => u()); unsubs = [];
+  if (unsubSales) { unsubSales(); unsubSales = null; }
   if (!user) { busy($("#authGo"), false); return; }
   $("#who").textContent = user.email;
   st.loading = true; st.sales = null; render();
-  const since = new Date(); since.setDate(since.getDate() - 6); since.setHours(0, 0, 0, 0);
   unsubs.push(
     onSnapshot(
       query(collection(db, "items"), orderBy("name")),
       snap => { st.loading = false; st.items = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
       err => { st.loading = false; render(); toast(msg(err)); }
-    ),
-    onSnapshot(
-      query(collection(db, "sales"), where("createdAt", ">=", Timestamp.fromDate(since)), orderBy("createdAt", "desc")),
-      snap => {
-        st.sales = snap.docs.map(d => { const x = d.data({ serverTimestamps: "estimate" }); return { id: d.id, ...x, at: (x.createdAt || Timestamp.now()).toDate() }; });
-        render();
-      },
-      err => { st.sales = []; render(); toast(msg(err)); }
     )
   );
+  listenSales();
 });
 
 /* ---------- Rendering ---------- */
@@ -187,7 +180,16 @@ document.addEventListener("click", async e => {
     st.section = it.section; st.kind = it.kind; st.cat = it.category; st.q = "";
     $("#q").value = ""; render(); window.scrollTo({ top: 0 });
   }
-  else if (d.view) { st.view = d.view; render(); window.scrollTo({ top: 0 }); }
+  else if (d.view) { st.view = d.view; if (d.view === "sales" && st.salesDay !== ymd(new Date())) listenSales(); else render(); window.scrollTo({ top: 0 }); }
+  else if (d.range) {
+    st.range = d.range;
+    if (d.range === "custom" && !st.from && !st.to) {
+      const n = new Date();
+      st.from = ymd(new Date(n.getFullYear(), n.getMonth(), 1)); st.to = ymd(n);
+      $("#fromDate").value = st.from; $("#toDate").value = st.to;
+    }
+    listenSales();
+  }
   else if (d.edit) openEdit(d.edit);
   else if (d.sell) openSell(d.sell);
   else if (d.d) {
@@ -249,19 +251,56 @@ f.onsubmit = async e => {
 };
 
 /* ---------- Sales ---------- */
+const SALES_CAP = 1000;
+const RANGES = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["month", "This month"], ["all", "All time"], ["custom", "Custom"]];
+const RANGE_LABEL = { today: "Today", "7d": "Last 7 days", "30d": "Last 30 days", month: "This month", all: "All time", custom: "Selected dates" };
+let unsubSales = null;
+const startOfDay = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const ymd = d => d.toLocaleDateString("en-CA");
+
+function rangeBounds() {
+  const now = new Date(), t0 = startOfDay(now);
+  const back = n => { const d = new Date(t0); d.setDate(d.getDate() - n); return d; };
+  if (st.range === "today") return [t0, null];
+  if (st.range === "7d") return [back(6), null];
+  if (st.range === "30d") return [back(29), null];
+  if (st.range === "month") return [new Date(now.getFullYear(), now.getMonth(), 1), null];
+  if (st.range === "custom") return [st.from ? new Date(st.from + "T00:00:00") : null, st.to ? new Date(st.to + "T23:59:59.999") : null];
+  return [null, null];
+}
+
+function listenSales() {
+  if (unsubSales) unsubSales();
+  st.sales = null; st.salesDay = ymd(new Date()); render();
+  const [a, b] = rangeBounds(), parts = [];
+  if (a) parts.push(where("createdAt", ">=", Timestamp.fromDate(a)));
+  if (b) parts.push(where("createdAt", "<=", Timestamp.fromDate(b)));
+  unsubSales = onSnapshot(
+    query(collection(db, "sales"), ...parts, orderBy("createdAt", "desc"), limit(SALES_CAP)),
+    snap => {
+      st.sales = snap.docs.map(d => { const x = d.data({ serverTimestamps: "estimate" }); return { id: d.id, ...x, at: (x.createdAt || Timestamp.now()).toDate() }; });
+      render();
+    },
+    err => { st.sales = []; render(); toast(msg(err)); }
+  );
+}
+$("#fromDate").onchange = e => { st.from = e.target.value; listenSales(); };
+$("#toDate").onchange = e => { st.to = e.target.value; listenSales(); };
+
 function renderSales() {
   if (st.view !== "sales") return;
-  if (!st.sales) { $("#sales").innerHTML = '<div class="skel"></div>'.repeat(3); return; }
-  const day0 = new Date(); day0.setHours(0, 0, 0, 0);
-  const figs = a => [a.reduce((x, s) => x + s.total, 0), a.reduce((x, s) => x + s.qty, 0)];
-  const [dt, dq] = figs(st.sales.filter(s => s.at >= day0)), [wt, wq] = figs(st.sales);
-  const when = d => d.toLocaleString("en-KE", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-  $("#sales").innerHTML =
-    `<div class="figs"><div><b>${ksh(dt)}</b><span>Today, ${dq} pieces</span></div><div><b>${ksh(wt)}</b><span>Last 7 days, ${wq} pieces</span></div></div>` +
+  $("#ranges").innerHTML = RANGES.map(([k, l]) => `<button data-range="${k}" aria-pressed="${st.range === k}">${l}</button>`).join("");
+  $("#customRange").hidden = st.range !== "custom";
+  if (!st.sales) { $("#salesBody").innerHTML = '<div class="skel"></div>'.repeat(3); return; }
+  const rev = st.sales.reduce((x, s) => x + s.total, 0), pcs = st.sales.reduce((x, s) => x + s.qty, 0);
+  const when = d => d.toLocaleString("en-KE", { weekday: "short", day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
+  $("#salesBody").innerHTML =
+    `<div class="figs"><div><b>${ksh(rev)}</b><span>${RANGE_LABEL[st.range]}, ${st.sales.length} sales</span></div><div><b>${pcs}</b><span>pieces sold</span></div></div>` +
+    (st.sales.length >= SALES_CAP ? `<p class="hint">Showing the latest ${SALES_CAP} sales in this range, so the totals cover only these. Pick a shorter range for exact figures.</p>` : "") +
     (st.sales.length ? st.sales.map(s => `<article class="row"><div class="head"><div><h3>${esc(s.name)}</h3>
       <p>${esc((CATALOG[s.section] || {}).label || s.section)}, ${esc(s.category)}, size ${esc(s.size)}, ${s.qty} x ${ksh(s.unitPrice)}</p>
       <p>${when(s.at)}, ${esc(s.soldBy)}</p></div><b>${ksh(s.total)}</b></div></article>`).join("")
-      : `<p class="empty">No sales in the last 7 days. Open an item in Stock and choose Record sale.</p>`);
+      : `<p class="empty">No sales in this range. Pick a wider range, or open an item in Stock and choose Record sale.</p>`);
 }
 
 const sf = $("#sellForm"), S = sf.elements;
